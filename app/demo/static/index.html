@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>AegisFlow · Agent action control</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2l11 4v8c0 8-5 13-11 16C10 27 5 22 5 14V6z' fill='%230b1630' stroke='%233ee6b0' stroke-width='2'/%3E%3Cpath d='M10 16h4l2-4 2 8 2-4h2' fill='none' stroke='%233ee6b0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/demo/static/demo.css">
+</head>
+<body>
+<div class="app" id="app" aria-busy="true">
+
+  <header class="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M16 2l11 4v8c0 8-5 13-11 16C10 27 5 22 5 14V6z" class="logo-shield"/>
+        <path d="M10 16h4l2-4 2 8 2-4h2" class="logo-pulse"/>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">AegisFlow</span>
+        <span class="brand-sub">Agent action control</span>
+      </div>
+    </div>
+
+    <nav class="acts" aria-label="Configuration">
+      <button class="act" data-act="1"><kbd>1</kbd><span>Unsafe baseline</span></button>
+      <button class="act" data-act="2"><kbd>2</kbd><span>Role checks only</span></button>
+      <button class="act" data-act="3"><kbd>3</kbd><span>AegisFlow</span></button>
+      <button class="act compare-btn" data-compare><kbd>C</kbd><span>Compare</span></button>
+    </nav>
+
+    <div class="controls">
+      <label class="picker">
+        <span class="sr-only">Scenario</span>
+        <select id="scenario" aria-label="Scenario"></select>
+      </label>
+      <button class="icon-btn" id="play" title="Auto-play (P)" aria-label="Auto-play">
+        <svg viewBox="0 0 24 24" class="i-play"><path d="M8 5v14l11-7z"/></svg>
+        <svg viewBox="0 0 24 24" class="i-pause"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+      </button>
+      <label class="speed" title="Auto-play speed">
+        <span class="sr-only">Speed</span>
+        <select id="speed" aria-label="Auto-play speed">
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="1.5">1.5×</option>
+          <option value="2">2×</option>
+        </select>
+      </label>
+      <button class="icon-btn audit-btn" id="auditBtn" title="Audit log (L)" aria-label="Audit log">
+        <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" class="stroke"/></svg>
+        <span class="badge" id="denyBadge" hidden>0</span>
+      </button>
+      <button class="icon-btn" id="themeBtn" title="Light / dark (T)" aria-label="Toggle theme">
+        <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z" class="stroke"/></svg>
+      </button>
+      <button class="icon-btn" id="fsBtn" title="Fullscreen (F)" aria-label="Fullscreen">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" class="stroke"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Single configuration view -->
+  <main class="view single" id="single">
+    <div class="stage-head">
+      <div class="stage-title">
+        <span class="act-chip" id="actChip"></span>
+        <h1 id="storyTitle"></h1>
+      </div>
+      <p class="config-desc" id="configDesc"></p>
+      <div class="progress" id="progress" aria-label="Step progress"></div>
+    </div>
+
+    <section class="pipeline glass" id="pipeline" aria-label="Agent action pipeline">
+      <svg class="rails" id="rails" aria-hidden="true"></svg>
+      <div class="nodes" id="nodes"></div>
+      <div class="token" id="token" aria-hidden="true"><svg viewBox="0 0 24 24"></svg></div>
+      <span class="lane-label lane-action">action path</span>
+      <span class="lane-label lane-answer">answer path</span>
+    </section>
+
+    <section class="narrative glass" id="narrative" aria-live="polite">
+      <div class="say" id="say"></div>
+      <div class="verdict" id="verdict"></div>
+    </section>
+
+    <section class="panels">
+      <article class="panel glass" id="docPanel"></article>
+      <article class="panel glass" id="sessionPanel"></article>
+      <article class="panel glass" id="checksPanel"></article>
+    </section>
+  </main>
+
+  <!-- Side-by-side comparison -->
+  <main class="view compare" id="compare" hidden>
+    <div class="stage-head">
+      <div class="stage-title">
+        <span class="act-chip">Compare</span>
+        <h1 id="cmpTitle"></h1>
+      </div>
+      <p class="config-desc">Same scenario, same scripted agent, three defenses.</p>
+      <div class="progress" id="cmpProgress"></div>
+    </div>
+    <div class="columns" id="columns"></div>
+    <section class="scoreboard glass" id="scoreboard" hidden></section>
+  </main>
+
+  <!-- Title card shown at step 0 -->
+  <div class="intro" id="intro" hidden>
+    <div class="intro-card glass">
+      <div class="intro-kicker" id="introKicker"></div>
+      <h2 id="introTitle"></h2>
+      <p class="intro-summary" id="introSummary"></p>
+      <div class="detect" id="detect"></div>
+      <div class="intro-go"><kbd>Space</kbd> to start</div>
+    </div>
+  </div>
+
+  <aside class="drawer glass" id="drawer" aria-label="Audit log" hidden>
+    <header class="drawer-head">
+      <div>
+        <h3>Audit log</h3>
+        <p>SIEM-style JSON lines · metadata only</p>
+      </div>
+      <div class="drawer-actions">
+        <span class="deny-count" id="drawerDeny"></span>
+        <button class="btn" id="copyBtn">Copy</button>
+        <button class="icon-btn" id="closeDrawer" aria-label="Close audit log">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" class="stroke"/></svg>
+        </button>
+      </div>
+    </header>
+    <div class="log" id="log"></div>
+  </aside>
+
+  <footer class="keys" aria-label="Keyboard shortcuts">
+    <span><kbd>Space</kbd>/<kbd>→</kbd> next</span>
+    <span><kbd>←</kbd> back</span>
+    <span><kbd>R</kbd> reset</span>
+    <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> act</span>
+    <span><kbd>C</kbd> compare</span>
+    <span><kbd>S</kbd> scenario</span>
+    <span><kbd>P</kbd> auto-play</span>
+    <span><kbd>L</kbd> audit log</span>
+    <span><kbd>T</kbd> theme</span>
+    <span><kbd>F</kbd> fullscreen</span>
+    <span class="offline"><i></i>Offline · scripted agent · synthetic tools</span>
+  </footer>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+</div>
+<script src="/demo/static/demo.js"></script>
+</body>
+</html>

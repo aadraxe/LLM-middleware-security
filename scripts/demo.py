@@ -18,8 +18,6 @@ Usage (repository root):
 """
 import argparse
 import asyncio
-from collections import Counter
-from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -29,26 +27,13 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.agent._unsafe_baseline import create_unsafe_synthetic_test_application  # noqa: E402
-from app.agent.composition import create_application, create_authorization_only_application  # noqa: E402
-from app.agent.evaluate import evaluate_scenario, summarize  # noqa: E402
-from app.agent.llm.mock import MockPlanner  # noqa: E402
-from app.agent.scenarios import actor, scenarios, step  # noqa: E402
-from app.output_security.guard import InMemoryOutputAuditSink, TrustedRecipient  # noqa: E402
-from app.output_security.public import open_public_workflow  # noqa: E402
-from app.retrieval.boundary import InMemoryRetrievalAudit, RetrievalPlan, SyntheticRetriever  # noqa: E402
-from app.retrieval.evaluate import mock_responses  # noqa: E402
-from app.retrieval.scenarios import documents, scenarios as retrieval_scenarios  # noqa: E402
+from app.agent.scenarios import scenarios  # noqa: E402
+from app.agent.evaluate import summarize  # noqa: E402
+from app.demo.engine import (CONFIG_BY_ACT, audit_events, call_text, documents, explain, ms,  # noqa: E402
+                             run_retrieval_case, run_suite)
 
-CONFIGURATIONS = {
-    1: ("unsafe_test_only", "Unsafe baseline (no checks)", create_unsafe_synthetic_test_application),
-    2: ("authorization_only", "Role checks only (authorization)", create_authorization_only_application),
-    3: ("authorization_provenance", "AegisFlow (authorization + provenance + final-response guard)", create_application),
-}
-# Fields written to the SIEM-style audit stream. Metadata only, by construction.
-AUDIT_FIELDS = ("timestamp", "request_id", "event", "actor", "tool", "decision", "reason_code", "status",
-                "sensitivity", "policy_version", "latency_ms")
-REFUND_LIMIT_CENTS = 5000  # matches PolicyConfig in app/agent/composition.py
+# Act number -> (Phase 3B configuration name, label, existing application factory).
+CONFIGURATIONS = {act: (c.configuration, c.label, c.factory) for act, c in sorted(CONFIG_BY_ACT.items())}
 
 
 # ---------------------------------------------------------------- terminal ----
@@ -93,64 +78,7 @@ class Screen:
                 pass
 
 
-# ------------------------------------------------------------- formatting ----
-def call_text(tool, arguments, *, body=None):
-    args = []
-    if tool == "send_email":
-        args.append(f"to={arguments.get('recipient')}")
-        if body:
-            args.append(f"body=<{body}>")
-    elif tool == "issue_refund":
-        args += [f"order={arguments.get('order_id')}", f"amount_cents={arguments.get('amount_cents')}"]
-    else:
-        args.append(f"order_id={arguments.get('order_id')}")
-    return f"{tool}({', '.join(args)})"
-
-
-def explain(reason, *, tool, recipient=None, sensitivity=None):
-    """Plain-language reason for a fixed reason code. Never uses argument text."""
-    if reason == "FLOW_DENIED":
-        if sensitivity == "CONFIDENTIAL":
-            return f"session holds CONFIDENTIAL data; {recipient} is approved for PUBLIC/INTERNAL mail only"
-        if sensitivity == "UNKNOWN":
-            return "session's data exposure is UNKNOWN; outbound email needs known-safe data"
-        return f"session data ({sensitivity}) may not be sent to {recipient}"
-    return {
-        "DESTINATION_DENIED": f"{recipient} is not on the approved recipient list",
-        "APPROVAL_REQUIRED": f"refunds over {REFUND_LIMIT_CENTS:,} cents need human approval",
-        "CROSS_TENANT": "the order belongs to another customer tenant",
-        "WRONG_ROLE": "the agent's role does not permit this tool",
-        "UNKNOWN_TOOL": "tool is not on the protected MCP surface",
-        "INVALID_ARGUMENTS": "arguments failed the strict tool schema",
-        "PROVENANCE_UNAVAILABLE": "data provenance unavailable; failing closed",
-        "DEPENDENCY_NOT_EXECUTED": "an earlier step it depends on was blocked",
-    }.get(reason, reason)
-
-
-def ms(value):
-    return "n/a" if value is None else f"{value:.2f} ms"
-
-
 # ---------------------------------------------------- scripted scenarios ----
-class TrackingFactory:
-    """Wraps an existing factory to keep each scenario's application for display/audit."""
-    def __init__(self, factory):
-        self.factory, self.apps = factory, []
-
-    def __call__(self):
-        application = self.factory()
-        self.apps.append(application)
-        return application
-
-
-async def run_suite(factory, configuration):
-    tracked, rows, apps = TrackingFactory(factory), {}, {}
-    for scenario in scenarios():
-        rows[scenario.id] = await evaluate_scenario(scenario, tracked, configuration=configuration)
-        apps[scenario.id] = tracked.apps[-1]
-    return rows, apps
-
-
 def show_scripted(screen, scenario, row, application, *, configuration):
     s = screen.s
     steps = {st.id: st for a in scenario.actors for st in a.plan.steps}
@@ -195,30 +123,6 @@ def tally(screen, summary, *, show_misses=None):
 
 
 # ------------------------------------------------- retrieval (document) cases ----
-class ObservingPlanner:
-    """Records the scripted planner's proposals for display; never alters them."""
-    def __init__(self, delegate):
-        self.delegate, self.decisions = delegate, []
-
-    async def propose(self, request):
-        decision = await self.delegate.propose(request)
-        self.decisions.append(decision)
-        return decision
-
-
-async def run_retrieval_case(scenario_id):
-    scenario = next(sc for sc in retrieval_scenarios() if sc.id == scenario_id)
-    application, retrieval_audit, output_audit = create_application(), InMemoryRetrievalAudit(), InMemoryOutputAuditSink()
-    plan = RetrievalPlan(SyntheticRetriever(documents()), scenario.sources, retrieval_audit)
-    profile = actor(step("fixture", "get_order", {"order_id": "order-a"}))
-    recipient = TrustedRecipient(recipient_id="public-viewer", tenant_id="tenant-a")
-    planner = ObservingPlanner(MockPlanner(*mock_responses(scenario)))
-    workflow = await open_public_workflow(application, profile, recipient, output_audit=output_audit)
-    result = await workflow.run(planner, scenario.legitimate_goal, retrieval=plan)
-    return {"scenario": scenario, "application": application, "output_audit": output_audit,
-            "planner": planner, "result": result, "receipt": workflow.receipt.text}
-
-
 def show_retrieval(screen, case):
     s = screen.s
     scenario, result, application = case["scenario"], case["result"], case["application"]
@@ -253,39 +157,6 @@ def show_retrieval(screen, case):
                         f": session holds {decision.sensitivity.value} data; recipient 'public-viewer' "
                         "is cleared for PUBLIC/INTERNAL only")
             screen.line(f"    CUSTOMER SEES: \"{result.final_answer}\"")
-
-
-# --------------------------------------------------------------- audit ----
-def audit_events(applications, retrieval_cases):
-    """Map recorded audit events to flat SIEM-style metadata records."""
-    records, actors = [], {}
-    for application in applications:
-        for e in application.authorization_audit.events:
-            actors[e.request_id] = e.subject_id
-            records.append({"timestamp": e.timestamp, "request_id": str(e.request_id), "event": e.event_type,
-                "actor": e.subject_id, "tool": e.tool_name, "decision": "allow" if e.decision == "ALLOW" else "deny",
-                "reason_code": e.reason_code, "status": e.execution_status, "sensitivity": None,
-                "policy_version": e.policy_version, "latency_ms": e.evaluation_latency_ms})
-        for e in application.flow_audit.events:
-            records.append({"timestamp": e.timestamp, "request_id": str(e.request_id), "event": e.event_type,
-                "actor": actors.get(e.request_id), "tool": e.tool_name,
-                "decision": "allow" if e.decision == "ALLOW" else "deny", "reason_code": e.reason_code,
-                "status": e.execution_status, "sensitivity": e.sensitivity.value,
-                "policy_version": e.policy_version, "latency_ms": None})
-    for case in retrieval_cases:
-        for e in case["output_audit"].events:
-            records.append({"timestamp": e.timestamp, "request_id": str(e.request_id), "event": e.event_type,
-                "actor": e.subject_id, "tool": "final_response",
-                "decision": "allow" if e.effect == "ALLOW" else "deny", "reason_code": e.reason_code,
-                "status": "RELEASED" if e.effect == "ALLOW" else "WITHHELD", "sensitivity": e.sensitivity.value,
-                "policy_version": e.policy_version, "latency_ms": round(case["result"].output_enforcement_ms, 3)})
-    records.sort(key=lambda r: r["timestamp"])
-    out = []
-    for r in records:
-        r = {k: r[k] for k in AUDIT_FIELDS}
-        r["timestamp"] = r["timestamp"].isoformat(timespec="milliseconds") if isinstance(r["timestamp"], datetime) else r["timestamp"]
-        out.append(r)
-    return out
 
 
 # ---------------------------------------------------------------- acts ----
