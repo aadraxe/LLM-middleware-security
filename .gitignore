@@ -96,3 +96,6 @@ crash.log
 *.tfvars.json
 !*.example.tfvars
 !example.tfvars
+
+# AegisFlow demo audit output (scripts/demo.py)
+demo_audit.jsonl
