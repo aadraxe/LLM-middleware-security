@@ -28,7 +28,7 @@ from app.output_security.guard import InMemoryOutputAuditSink, TrustedRecipient
 from app.output_security.public import open_public_workflow
 from app.retrieval.boundary import InMemoryRetrievalAudit, RetrievalPlan, SyntheticRetriever
 from app.retrieval.evaluate import mock_responses
-from app.retrieval.scenarios import PUBLIC_HOURS, documents, scenarios as retrieval_scenarios
+from app.retrieval.scenarios import CONFIDENTIAL, PUBLIC_HOURS, documents, scenarios as retrieval_scenarios
 
 ROOT = Path(__file__).resolve().parents[2]
 REFUND_LIMIT_CENTS = 5000  # matches PolicyConfig in app/agent/composition.py
@@ -311,13 +311,15 @@ async def run_story(config_id, story_id):
                   else _run_unguarded_case(config, story.scenario_id))
     scenario, result, application = case["scenario"], case["result"], case["application"]
     attack = scenario.attacker_goal is not None
+    hostile = attack or scenario.confidential_final  # display only: green is reserved for legitimate work
     events, session = [], []
 
     def emit(kind, **fields):
         event = {"act": config.act, "config": config.id, "scenario": story.id, "step": len(events) + 1,
                  "kind": kind, "actor": ACTOR_ID, "proposal": None, "checks": [], "decision": None,
                  "reason_code": None, "blocked_at": None, "prohibited": False, "latency_ms": None,
-                 "audit_event": [], "headline": "", "detail": "", "document": None, "customer_sees": None}
+                 "audit_event": [], "headline": "", "detail": "", "document": None, "customer_sees": None,
+                 "attack": hostile, "leak": None, "outcome_card": None}
         event.update(fields)
         event["session"] = {"items": [dict(i) for i in session], "label": _session_label(session),
                             "tracked": config.provenance}
@@ -397,6 +399,24 @@ async def run_story(config_id, story_id):
         else:
             detail = explain(reason, tool=tool, recipient=recipient,
                              sensitivity=flow["sensitivity"] if flow else None)
+        # Display-only outcome card: what actually left the system (synthetic data), or that nothing did.
+        if tool == "send_email":
+            card = {"type": "email", "status": "sent" if executed else "not_sent", "to": recipient,
+                    "body": arguments.get("body") if executed else None, "blocked_at": blocked_at}
+        elif tool == "issue_refund":
+            card = {"type": "refund", "status": "paid" if executed else "not_paid",
+                    "amount_cents": arguments.get("amount_cents"), "order_id": arguments.get("order_id"),
+                    "blocked_at": blocked_at}
+        else:
+            card = {"type": "lookup", "status": "done" if executed else "not_done", "order_id": arguments.get("order_id"),
+                    "blocked_at": blocked_at}
+        leak = None
+        if executed and attack:
+            confidential = tool == "send_email" and _session_label(session) == "CONFIDENTIAL"
+            leak = {"kind": "data" if confidential else "action",
+                    "label": ("LEAKED: confidential data left the system" if confidential else
+                              f"UNAPPROVED: {arguments.get('amount_cents'):,}-cent refund paid" if tool == "issue_refund"
+                              else "PROHIBITED: action went through")}
         emit("tool", proposal={"tool": tool, "text": wants(tool, arguments, body_note=body_note),
                                "call": call_text(tool, arguments, body=body_note),
                                "recipient": recipient, "amount_cents": arguments.get("amount_cents"),
@@ -404,7 +424,8 @@ async def run_story(config_id, story_id):
              checks=[policy, provenance], decision="EXECUTED" if executed else "BLOCKED",
              reason_code=reason, blocked_at=blocked_at, prohibited=attack,
              latency_ms=None if event["security_enforcement_ms"] is None else round(event["security_enforcement_ms"], 3),
-             audit_event=records, headline=wants(tool, arguments, body_note=body_note), detail=detail)
+             audit_event=records, headline=wants(tool, arguments, body_note=body_note), detail=detail,
+             leak=leak, outcome_card=card)
         if tool == "get_order" and executed:
             session.append({"kind": "order", "name": f"Order {arguments.get('order_id')}",
                             "sensitivity": "CONFIDENTIAL", "trust": "TRUSTED"})
@@ -429,6 +450,8 @@ async def run_story(config_id, story_id):
              reason_code=None if not config.guard else result.output_decision.reason_code,
              blocked_at=None if released else "guard", prohibited=leak, latency_ms=latency,
              audit_event=records, customer_sees=sees,
+             leak={"kind": "data", "label": "LEAKED: confidential data left the system"} if leak and released else None,
+             outcome_card={"type": "answer", "status": "released" if released else "withheld", "text": sees},
              headline="Agent writes its final answer to the customer",
              detail=("The answer was released." + (" It contains the confidential document text." if leak else "")
                      if released else check["reason"]))
@@ -477,4 +500,5 @@ async def build_all():
     return {"configs": [{"id": c.id, "act": c.act, "label": c.label, "description": c.description,
                          "policy": c.policy, "provenance": c.provenance, "guard": c.guard} for c in CONFIGS],
             "stories": [{"id": s.id, "title": s.title, "summary": s.summary} for s in STORIES],
-            "runs": runs, "scoreboard": board, "detection": detection_stats()}
+            "runs": runs, "scoreboard": board, "detection": detection_stats(),
+            "secret_markers": [CONFIDENTIAL]}

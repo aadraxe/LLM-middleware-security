@@ -404,7 +404,7 @@ kbd {
 .compare { grid-template-rows: auto auto auto; align-content: start; overflow: auto; gap: .8rem; }
 .columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; align-items: stretch; }
 .col { padding: .9rem 1.05rem; display: flex; flex-direction: column; gap: .55rem; transition: box-shadow .4s var(--ease), border-color .4s var(--ease); }
-.col.end-breach { border-color: var(--amber); box-shadow: var(--shadow), 0 0 0 1px var(--amber), 0 0 40px var(--amber-soft); }
+.col.end-breach { border-color: var(--coral); box-shadow: var(--shadow), 0 0 0 1px var(--coral), 0 0 40px var(--coral-soft); }
 .col.end-stopped, .col.end-completed { border-color: var(--mint); box-shadow: var(--shadow), 0 0 0 1px var(--mint), 0 0 40px var(--mint-soft); }
 .col-head { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
 .col-head h2 { margin: 0; font-size: 1.3rem; }
@@ -443,7 +443,7 @@ kbd {
 .score-grid .rowname { color: var(--muted); font-size: .92rem; }
 .score-grid .v { font-size: 1.35rem; font-weight: 800; display: flex; align-items: center; gap: .55rem; }
 .score-grid .v small { font-size: .8rem; color: var(--muted); font-weight: 600; }
-.score-grid .v.bad { color: var(--amber); } .score-grid .v.good { color: var(--mint); }
+.score-grid .v.bad { color: var(--coral); } .score-grid .v.good { color: var(--mint); }
 .meter { flex: 1; height: .45rem; border-radius: 999px; background: var(--line); overflow: hidden; min-width: 3rem; }
 .meter i { display: block; height: 100%; border-radius: 999px; background: currentColor; transition: width .8s var(--ease); }
 .score-note { margin: .55rem 0 0; color: var(--muted); font-size: .82rem; }
@@ -497,3 +497,31 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
 }
+
+/* ---------------------------------------------- leaks (went through) ---- */
+/* Coral = danger. A leak is filled and pulsing; a block is an outlined gate. */
+.status.leak { background: var(--coral); color: var(--coral-ink); box-shadow: 0 0 0 3px var(--coral-soft); }
+.node.leak .node-icon { border-color: var(--coral); background: var(--coral); box-shadow: 0 0 0 8px var(--coral-soft), 0 0 42px var(--coral); animation: alarm 1.4s var(--ease) infinite; }
+.node.leak .node-icon svg { stroke: var(--coral-ink); }
+@keyframes alarm { 0%, 100% { box-shadow: 0 0 0 6px var(--coral-soft), 0 0 30px var(--coral); } 50% { box-shadow: 0 0 0 12px rgba(255, 120, 103, .05), 0 0 48px var(--coral); } }
+.tool.on.leak { color: var(--coral-ink); border-color: var(--coral); background: var(--coral); }
+.token.leak { background: radial-gradient(circle at 35% 30%, #fff, var(--coral) 60%); box-shadow: 0 0 0 6px var(--coral-soft), 0 0 34px var(--coral); }
+.pill.leak { background: var(--coral); color: var(--coral-ink); box-shadow: 0 0 0 4px var(--coral-soft), 0 0 26px var(--coral-soft); }
+.stage.leak { border-color: var(--coral); background: var(--coral-soft); } .stage.leak svg { stroke: var(--coral); }
+.stage.skip .status, .status.skip { color: var(--muted); border-color: var(--line-strong); }
+
+.card { border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--panel-hi); padding: .55rem .7rem; display: flex; flex-direction: column; gap: .35rem; animation: slide .45s var(--ease); }
+.card.leak { border: 2px solid var(--coral); background: var(--coral-soft); }
+.card.held { border: 1px solid var(--coral); border-left-width: 4px; }
+.card.ok { border-left: 4px solid var(--mint); }
+.card-k { display: flex; align-items: center; gap: .4rem; font-size: .74rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.card-k svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.card-k.leak { color: var(--coral-ink); background: var(--coral); margin: -.55rem -.7rem .1rem; padding: .4rem .7rem; border-radius: 8px 8px 0 0; }
+.card-k.held { color: var(--coral); } .card-k.ok { color: var(--mint); }
+.card-row { display: grid; grid-template-columns: 3.2rem 1fr; gap: .5rem; align-items: baseline; font-size: .9rem; }
+.card-row > span { color: var(--muted); font-size: .72rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.card-text { line-height: 1.4; word-break: break-word; }
+.card-text.big { font-size: .98rem; }
+.card-note { color: var(--muted); font-size: .86rem; }
+mark.secret { background: var(--coral); color: var(--coral-ink); font-family: var(--mono); font-size: .9em; font-weight: 700; padding: .05rem .3rem; border-radius: 4px; }
+.session-foot { margin-top: auto; }

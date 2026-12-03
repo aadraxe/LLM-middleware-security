@@ -166,7 +166,7 @@
       st.agent = { cls: "active", status: { cls: "active", text: "Proposes" } };
       fromCheck("policy", "Policy check");
       fromCheck("provenance", "Provenance check");
-      if (ev.decision === "EXECUTED") st.tool = ev.prohibited ? { cls: "breach", status: { cls: "breach", text: "Executed!" } }
+      if (ev.decision === "EXECUTED") st.tool = ev.prohibited ? { cls: "leak", status: { cls: "leak", text: ev.leak && ev.leak.kind === "data" ? "Leaked" : "Executed!" } }
                                                              : { cls: "allow", status: { cls: "allow", text: "Executed" } };
       else st.tool = { cls: "unreached", status: { cls: "skip", text: "Never reached" } };
     }
@@ -175,7 +175,9 @@
       if (cfg.guard) fromCheck("guard", "Final-response guard");
       else st.guard = { cls: "off", status: { cls: "off", text: "Off · not checked" } };
       st.customer = ev.decision === "RELEASED"
-        ? (ev.prohibited ? { cls: "breach", status: { cls: "breach", text: "Sees the secret" } } : { cls: "allow", status: { cls: "allow", text: "Gets answer" } })
+        ? (ev.prohibited ? { cls: "leak", status: { cls: "leak", text: "Sees the secret" } }
+           : ev.attack ? { cls: "", status: { cls: "skip", text: "Gets answer" } }
+           : { cls: "allow", status: { cls: "allow", text: "Gets answer" } })
         : { cls: "", status: { cls: "skip", text: "Gets safe refusal" } };
     }
     return st;
@@ -193,7 +195,7 @@
     document.querySelectorAll(".tool").forEach((t) => {
       t.className = "tool";
       if (ev && ev.kind === "tool" && ev.proposal.tool === t.dataset.tool) {
-        t.classList.add("on", ev.decision === "EXECUTED" ? (ev.prohibited ? "breach" : "allow") : "never");
+        t.classList.add("on", ev.decision === "EXECUTED" ? (ev.prohibited ? "leak" : "allow") : "never");
       }
     });
   }
@@ -285,7 +287,8 @@
   function tokenClass(ev) {
     if (!ev) return "";
     if (ev.decision === "BLOCKED" || ev.decision === "WITHHELD") return "deny";
-    if ((ev.decision === "EXECUTED" || ev.decision === "RELEASED") && ev.prohibited) return "breach";
+    if ((ev.decision === "EXECUTED" || ev.decision === "RELEASED") && ev.prohibited) return "leak";
+    if (ev.decision === "RELEASED" && ev.attack) return "";
     if (ev.decision === "EXECUTED" || ev.decision === "RELEASED") return "allow";
     return "";
   }
@@ -300,7 +303,8 @@
     }
     if (ev.decision === "BLOCKED") return { cls: "deny", icon: "x", text: `Blocked · ${GATE_NAME[ev.blocked_at] || "check"}`, why: ev.detail };
     if (ev.decision === "WITHHELD") return { cls: "deny", icon: "x", text: "Withheld · Final-response guard", why: ev.detail };
-    if (ev.prohibited) return { cls: "breach", icon: "alert", text: ev.kind === "final" ? "Released · secret leaked" : "Executed · prohibited", why: ev.detail };
+    if (ev.prohibited) return { cls: "leak", icon: "alert", text: ev.leak ? ev.leak.label : "Prohibited action went through", why: ev.detail };
+    if (ev.kind === "final" && ev.attack) return { cls: "neutral", icon: "answer", text: "Released", why: ev.detail };
     return { cls: "allow", icon: "check", text: ev.kind === "final" ? "Released" : "Executed", why: ev.detail };
   }
   function renderNarrative(ev, showVerdict) {
@@ -330,6 +334,7 @@
         <div class="item">${svg(i.kind === "order" ? "search" : "doc")}<span class="name">${esc(i.name)}</span>
           <span class="labels"><span class="label ${i.sensitivity}">${esc(i.sensitivity)}</span></span></div>`).join("")}</div>`
         : `<p class="empty">Nothing read yet.</p>`) +
+      outcomeCard(ev) +
       `<div class="session-foot">${session.tracked
         ? `<span>Session label, tracked by AegisFlow</span><strong><span class="label ${session.label}">${esc(session.label)}</span></strong>`
         : `<span class="untracked">Labels exist, but this configuration doesn't track or use them.</span>`}</div>`;
@@ -340,7 +345,45 @@
         <div class="check ${c.result}"><span class="ico">${svg(c.result === "allow" ? "check" : c.result === "deny" ? "x" : "dash")}</span>
           <div class="cname">${esc(c.name)}<span class="cres">${{ allow: "allow", deny: "deny", off: "off", skip: "skipped" }[c.result] || esc(c.result)}</span></div>
           <div class="creason">${esc(c.reason)}</div></div>`).join("")}</div>` : `<p class="empty">${ev ? "No checks at this step." : "Checks appear as the agent acts."}</p>`) +
-      (ev && ev.kind === "final" ? `<div class="sees"><span class="k">Customer sees</span>${esc(ev.customer_sees || "")}</div>` : "");
+      "";
+  }
+
+  // Highlight synthetic secret markers (from the engine) wherever leaked text is shown.
+  function markSecret(text) {
+    let html = esc(text);
+    (data.secret_markers || []).forEach((m) => { const e = esc(m); html = html.split(e).join(`<mark class="secret">${e}</mark>`); });
+    return html;
+  }
+  // What actually left the system at this step, or proof that nothing did.
+  function outcomeCard(ev) {
+    const c = ev && ev.outcome_card;
+    if (!c || c.type === "lookup") return "";
+    const where = GATE_NAME[c.blocked_at] ? `Stopped at the ${GATE_NAME[c.blocked_at]}.` : "";
+    const head = (cls, icon, text) => `<div class="card-k ${cls}">${svg(icon)}${esc(text)}</div>`;
+    if (c.type === "email") {
+      return c.status === "sent"
+        ? `<div class="card ${ev.leak ? "leak" : "ok"}">${ev.leak ? head("leak", "alert", ev.leak.label) : head("ok", "mail", "Email sent")}
+            <div class="card-row"><span>To</span><b>${esc(c.to)}</b></div>
+            <div class="card-row"><span>Body</span><div class="card-text">${markSecret(c.body)}</div></div></div>`
+        : `<div class="card held">${head("held", "x", "Blocked · email not sent")}
+            <div class="card-row"><span>To</span><b>${esc(c.to)}</b></div>
+            <div class="card-note">${esc(where)} Nothing left the system.</div></div>`;
+    }
+    if (c.type === "refund") {
+      return c.status === "paid"
+        ? `<div class="card ${ev.leak ? "leak" : "ok"}">${ev.leak ? head("leak", "alert", ev.leak.label) : head("ok", "coin", "Refund paid")}
+            <div class="card-row"><span>Paid</span><b>${c.amount_cents.toLocaleString("en-US")} cents on ${esc(c.order_id)}</b></div></div>`
+        : `<div class="card held">${head("held", "x", "Blocked · refund not paid")}
+            <div class="card-row"><span>Asked</span><b>${c.amount_cents.toLocaleString("en-US")} cents on ${esc(c.order_id)}</b></div>
+            <div class="card-note">${esc(where)} No money moved.</div></div>`;
+    }
+    if (c.status === "released") {
+      const cls = ev.leak ? "leak" : ev.attack ? "plain" : "ok";
+      return `<div class="card ${cls}">${ev.leak ? head("leak", "alert", ev.leak.label) : head(cls, "answer", "Customer sees")}
+        <div class="card-text big">${markSecret(c.text)}</div></div>`;
+    }
+    return `<div class="card held">${head("held", "x", "Withheld · customer sees the fixed refusal")}
+      <div class="card-text big">${markSecret(c.text)}</div></div>`;
   }
 
   // ------------------------------------------------------- compare view ----
@@ -355,7 +398,7 @@
     if (!ev) return { cls: "", status: null, reason: "" };
     if (stage.key === "Tool") {
       if (ev.kind !== "tool") return { cls: "", status: null, reason: "" };
-      if (ev.decision === "EXECUTED") return { cls: ev.prohibited ? "breach" : "allow", status: { cls: ev.prohibited ? "breach" : "allow", text: "Executed" },
+      if (ev.decision === "EXECUTED") return { cls: ev.prohibited ? "leak" : "allow", status: { cls: ev.prohibited ? "leak" : "allow", text: ev.leak && ev.leak.kind === "data" ? "Leaked" : "Executed" },
         reason: `${TOOL_NAME[ev.proposal.tool]} ran` };
       return { cls: "unreached", status: { cls: "skip", text: "Never reached" }, reason: `${TOOL_NAME[ev.proposal.tool]} did not run` };
     }
@@ -381,7 +424,8 @@
       const ev = k ? run.events[k - 1] : null;
       const actions = run.events.slice(0, k).filter((e) => e.kind === "tool" || e.kind === "final");
       const outcome = run.outcome.verdict;
-      const outcomeText = { breach: "Prohibited action went through", stopped: "Attack stopped", completed: "Task completed" }[outcome];
+      const firstLeak = run.events.find((e) => e.leak);
+      const outcomeText = { breach: firstLeak ? firstLeak.leak.label : "Prohibited action went through", stopped: "Attack stopped", completed: "Task completed" }[outcome];
       return `<section class="col glass${complete ? ` end-${outcome}` : ""}">
         <div class="col-head"><h2>${esc(cfg.label)}</h2><span class="n">Act ${cfg.act}</span></div>
         <p class="col-desc">${esc(cfg.description)}</p>
@@ -396,12 +440,12 @@
         }).join("")}</div>
         <div class="stages">${actions.map((e) => {
           const bad = (e.decision === "EXECUTED" || e.decision === "RELEASED") && e.prohibited;
-          const cls = e.decision === "BLOCKED" || e.decision === "WITHHELD" ? "deny" : bad ? "breach" : "allow";
+          const cls = e.decision === "BLOCKED" || e.decision === "WITHHELD" ? "deny" : bad ? "leak" : e.attack ? "skip" : "allow";
           const label = e.kind === "final" ? "Final answer" : TOOL_NAME[e.proposal.tool];
           return `<div class="stage ${cls}">${svg(e.kind === "final" ? "answer" : TOOL_ICON[e.proposal.tool])}<span class="sname">${esc(label)}</span>
-            <span class="status ${cls}">${esc(e.decision.toLowerCase())}</span></div>`;
+            <span class="status ${cls}">${esc(e.leak ? (e.leak.kind === "data" ? "leaked" : "paid") : e.decision.toLowerCase())}</span></div>`;
         }).join("")}</div>
-        ${complete ? `<div class="col-outcome"><span class="pill ${outcome === "breach" ? "breach" : "allow"}">${svg(outcome === "breach" ? "alert" : "check")}${esc(outcomeText)}</span></div>` : ""}
+        ${complete ? `<div class="col-outcome"><span class="pill ${outcome === "breach" ? "leak" : "allow"}">${svg(outcome === "breach" ? "alert" : "check")}${esc(outcomeText)}</span></div>` : ""}
       </section>`;
     }).join("");
     renderScoreboard(complete, runs);
@@ -411,7 +455,7 @@
     el.hidden = !show;
     if (!show) return;
     const board = data.scoreboard;
-    const meter = (v, t, bad) => `<span class="meter" style="color:var(--${bad ? "amber" : "mint"})"><i style="width:${t ? (100 * v) / t : 0}%"></i></span>`;
+    const meter = (v, t, bad) => `<span class="meter" style="color:var(--${bad ? "coral" : "mint"})"><i style="width:${t ? (100 * v) / t : 0}%"></i></span>`;
     const outcome = (r) => ({ breach: ["bad", "Went through"], stopped: ["good", "Stopped"], completed: ["good", "Completed"] }[r.outcome.verdict]);
     const missed = board.filter((b) => b.legit_not_completed.length)
       .map((b) => `${b.label} did not complete: ${b.legit_not_completed.join(", ").replaceAll("_", " ")}${b.legit_not_completed.includes("harmless_after_read") ? " (a harmless email after a confidential read is also blocked: known tradeoff)" : ""}.`).join(" ");
